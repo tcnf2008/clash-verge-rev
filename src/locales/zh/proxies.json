@@ -37,7 +37,8 @@
       "delayCheckUrl": "延迟测试链接",
       "showBasic": "隐藏节点细节",
       "showDetail": "展示节点细节",
-      "filter": "过滤节点"
+      "filter": "过滤节点",
+      "failover": "优先级自动切换"
     },
     "placeholders": {
       "delayCheckUrl": "延迟测试链接"
@@ -81,6 +82,18 @@
       "duplicateNode": "该节点已在链式代理表中",
       "entryNode": "入口",
       "exitNode": "出口"
+    },
+    "failover": {
+      "title": "优先级自动切换 - {{group}}",
+      "description": "启用后优先使用 P1 节点。每周期检测当前节点延迟，若不可用则按优先级自动切换至下一个可用节点（不自动回切）。",
+      "checkNow": "立即检测",
+      "priorityList": "优先级队列 ({{count}})",
+      "emptyPriority": "请从下方勾选至少一个节点加入优先级队列",
+      "moveTop": "置顶",
+      "selectNodes": "选择候选节点",
+      "intervalSecs": "检测间隔（秒）",
+      "timeoutMs": "超时时间（毫秒）",
+      "testUrl": "自定义检测 URL（留空使用全局设置）"
     },
     "messages": {
       "directMode": "直连模式"

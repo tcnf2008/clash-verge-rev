@@ -5,6 +5,7 @@ import SearchOffRounded from '@mui/icons-material/SearchOffRounded'
 import SearchRounded from '@mui/icons-material/SearchRounded'
 import SortByAlphaRounded from '@mui/icons-material/SortByAlphaRounded'
 import SortRounded from '@mui/icons-material/SortRounded'
+import SwapCallsRounded from '@mui/icons-material/SwapCallsRounded'
 import VisibilityOffRounded from '@mui/icons-material/VisibilityOffRounded'
 import VisibilityRounded from '@mui/icons-material/VisibilityRounded'
 import WifiTetheringOffRounded from '@mui/icons-material/WifiTetheringOffRounded'
@@ -31,6 +32,8 @@ interface Props {
   url?: string
   groupName: string
   headState: HeadState
+  failoverEnabled?: boolean
+  onOpenFailover?: (groupName: string) => void
   onLocation: (groupName: string) => void
   onCheckDelay: (groupName: string) => void
   onHeadState: (groupName: string, val: Partial<HeadState>) => void
@@ -43,6 +46,8 @@ export const ProxyGroupTools = memo(function ProxyGroupTools(props: Props) {
     url,
     groupName,
     headState,
+    failoverEnabled,
+    onOpenFailover,
     onCheckDelay,
     onHeadState,
     onLocation,
@@ -185,6 +190,21 @@ export const ProxyGroupTools = memo(function ProxyGroupTools(props: Props) {
       >
         <NetworkCheckRounded fontSize="inherit" />
       </IconButton>
+
+      {onOpenFailover && (
+        <IconButton
+          size="small"
+          color={failoverEnabled ? 'primary' : 'inherit'}
+          title={t('proxies.page.tooltips.failover')}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onOpenFailover(groupName)
+          }}
+        >
+          <SwapCallsRounded fontSize="inherit" />
+        </IconButton>
+      )}
 
       <IconButton
         size="small"

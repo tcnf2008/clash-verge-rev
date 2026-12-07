@@ -60,6 +60,9 @@ impl Handle {
         Self::send_event(FrontendEvent::ProfileChanged {
             current_profile_id: profile_id,
         });
+        crate::process::AsyncHandler::spawn(|| async {
+            crate::core::node_failover::NodeFailover::global().reload().await;
+        });
     }
 
     pub fn notify_timer_updated(profile_index: &str) {

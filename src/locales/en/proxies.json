@@ -37,7 +37,8 @@
       "delayCheckUrl": "Delay check URL",
       "showBasic": "Proxy basic",
       "showDetail": "Proxy detail",
-      "filter": "Filter"
+      "filter": "Filter",
+      "failover": "Priority Auto-Failover"
     },
     "placeholders": {
       "delayCheckUrl": "Delay check URL"
@@ -81,6 +82,18 @@
       "duplicateNode": "Proxy node already exists in chain",
       "entryNode": "Entry",
       "exitNode": "Exit"
+    },
+    "failover": {
+      "title": "Priority Auto-Failover - {{group}}",
+      "description": "Starts with the highest-priority node (P1). Periodically checks the active node and switches to the next available node by priority on failure (sticky, no auto-revert).",
+      "checkNow": "Check Now",
+      "priorityList": "Priority Queue ({{count}})",
+      "emptyPriority": "Select nodes below to add them to the priority queue",
+      "moveTop": "Move to top",
+      "selectNodes": "Select Candidate Nodes",
+      "intervalSecs": "Check Interval (s)",
+      "timeoutMs": "Timeout (ms)",
+      "testUrl": "Custom Check URL (optional)"
     },
     "messages": {
       "directMode": "Direct Mode"

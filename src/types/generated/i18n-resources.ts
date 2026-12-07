@@ -603,6 +603,18 @@ export interface TranslationResources {
             title: string
           }
         }
+        failover: {
+          checkNow: string
+          description: string
+          emptyPriority: string
+          intervalSecs: string
+          moveTop: string
+          priorityList: string
+          selectNodes: string
+          testUrl: string
+          timeoutMs: string
+          title: string
+        }
         labels: {
           delayCheckReset: string
           nodeCount: string
@@ -637,6 +649,7 @@ export interface TranslationResources {
         tooltips: {
           delayCheck: string
           delayCheckUrl: string
+          failover: string
           filter: string
           locate: string
           showBasic: string

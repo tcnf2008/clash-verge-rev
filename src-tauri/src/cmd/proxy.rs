@@ -1,6 +1,17 @@
 use super::CmdResult;
-use crate::{cmd::StringifyErr as _, config::Config, core::handle::Handle};
+use crate::{
+    cmd::StringifyErr as _,
+    config::{
+        Config,
+        failover::{self, GroupFailoverPolicy},
+    },
+    core::{
+        handle::Handle,
+        node_failover::{GroupFailoverRuntimeStatus, NodeFailover},
+    },
+};
 use clash_verge_proxy_view::ProxyViewV1;
+use std::collections::BTreeMap;
 
 /// Merges one selection pair into fresh backend state to avoid stale-list overwrites.
 #[tauri::command]
@@ -31,4 +42,48 @@ pub async fn get_proxy_view() -> CmdResult<ProxyViewV1> {
     )
     .await
     .stringify_err()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_group_failover_policy(group_name: String) -> CmdResult<Option<GroupFailoverPolicy>> {
+    let profiles = Config::profiles().await;
+    let Some(uid) = profiles.latest_arc().current.as_deref().map(str::to_owned) else {
+        return Ok(None);
+    };
+    failover::get_policy(&uid, &group_name).await.stringify_err()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_profile_failover_policies() -> CmdResult<BTreeMap<String, GroupFailoverPolicy>> {
+    let profiles = Config::profiles().await;
+    let Some(uid) = profiles.latest_arc().current.as_deref().map(str::to_owned) else {
+        return Ok(BTreeMap::new());
+    };
+    failover::get_profile_policies(&uid).await.stringify_err()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_group_failover_policy(
+    group_name: String,
+    policy: GroupFailoverPolicy,
+) -> CmdResult<GroupFailoverPolicy> {
+    NodeFailover::global()
+        .upsert_policy(&group_name, policy)
+        .await
+        .stringify_err()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_failover_statuses() -> CmdResult<Vec<GroupFailoverRuntimeStatus>> {
+    Ok(NodeFailover::global().get_statuses())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn trigger_group_failover_check(group_name: String) -> CmdResult<Option<GroupFailoverRuntimeStatus>> {
+    Ok(NodeFailover::global().check_group_now(&group_name, false).await)
 }

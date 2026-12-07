@@ -2,6 +2,7 @@ mod clash;
 #[allow(clippy::module_inception)]
 mod config;
 pub(crate) mod dns;
+pub mod failover;
 mod encrypt;
 pub(crate) mod mihomo_yaml;
 mod mixed_port;
