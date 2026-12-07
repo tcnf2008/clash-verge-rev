@@ -3,8 +3,11 @@ use crate::{
         Config,
         failover::{self, GroupFailoverPolicy},
     },
-    core::handle::Handle,
-    feat,
+    core::{
+        handle::Handle,
+        notify::{Refresh, announce},
+        tray::Tray,
+    },
     process::AsyncHandler,
     singleton,
 };
@@ -44,12 +47,22 @@ struct SchedulerState {
     profile_uid: Option<String>,
     next_due: HashMap<String, Instant>,
     statuses: BTreeMap<String, GroupFailoverRuntimeStatus>,
-    dirty: bool,
+    group_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    generation: u64,
+}
+
+fn get_group_lock(state: &mut SchedulerState, group_name: &str) -> Arc<tokio::sync::Mutex<()>> {
+    state
+        .group_locks
+        .entry(group_name.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
 }
 
 pub struct NodeFailover {
     state: Arc<Mutex<SchedulerState>>,
     notify: Arc<Notify>,
+    config_lock: tokio::sync::Mutex<()>,
 }
 
 singleton!(NodeFailover, NODE_FAILOVER_INSTANCE);
@@ -63,7 +76,11 @@ impl NodeFailover {
         AsyncHandler::spawn(move || async move {
             run_loop(runner_state, runner_notify).await;
         });
-        Self { state, notify }
+        Self {
+            state,
+            notify,
+            config_lock: tokio::sync::Mutex::new(()),
+        }
     }
 
     pub async fn init(&self) {
@@ -71,6 +88,7 @@ impl NodeFailover {
     }
 
     pub async fn reload(&self) {
+        let _config_guard = self.config_lock.lock().await;
         let profile_uid = Config::profiles().await.latest_arc().current.as_deref().map(str::to_owned);
         let policies = match profile_uid.as_deref() {
             Some(uid) => failover::get_profile_policies(uid).await.unwrap_or_default(),
@@ -81,64 +99,69 @@ impl NodeFailover {
             let mut guard = self.state.lock();
             let state = &mut *guard;
             let now = Instant::now();
+            state.generation = state.generation.wrapping_add(1);
             state.profile_uid = profile_uid;
             state.policies = policies;
             state.next_due.clear();
             state.statuses.retain(|name, _| state.policies.contains_key(name));
+            state.group_locks.retain(|name, _| state.policies.contains_key(name));
             for (group_name, policy) in &state.policies {
                 if policy.enabled && !policy.priority_nodes.is_empty() {
                     state.next_due.insert(group_name.clone(), now);
                 }
             }
-            state.dirty = true;
         }
         self.notify.notify_one();
     }
 
     pub async fn upsert_policy(&self, group_name: &str, policy: GroupFailoverPolicy) -> anyhow::Result<GroupFailoverPolicy> {
-        let profile_uid = Config::profiles()
-            .await
-            .latest_arc()
-            .current
-            .as_deref()
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow::anyhow!("no active profile"))?;
+        let saved = {
+            let _config_guard = self.config_lock.lock().await;
+            let profile_uid = Config::profiles()
+                .await
+                .latest_arc()
+                .current
+                .as_deref()
+                .map(str::to_owned)
+                .ok_or_else(|| anyhow::anyhow!("no active profile"))?;
 
-        let saved = failover::set_policy(&profile_uid, group_name, policy).await?;
-        let should_enforce_top = saved.enabled && !saved.priority_nodes.is_empty();
+            let saved = failover::set_policy(&profile_uid, group_name, policy).await?;
+            let should_enforce_top = saved.enabled && !saved.priority_nodes.is_empty();
 
-        {
-            let mut guard = self.state.lock();
-            if guard.profile_uid.as_deref() == Some(profile_uid.as_str()) {
-                guard.policies.insert(group_name.to_string(), saved.clone());
-                if should_enforce_top {
+            {
+                let mut guard = self.state.lock();
+                if guard.profile_uid.as_deref() == Some(profile_uid.as_str()) {
+                    guard.generation = guard.generation.wrapping_add(1);
+                    guard.policies.insert(group_name.to_string(), saved.clone());
+                    if should_enforce_top {
+                        guard
+                            .next_due
+                            .insert(group_name.to_string(), Instant::now() + Duration::from_secs(saved.interval_secs));
+                    } else {
+                        guard.next_due.remove(group_name);
+                    }
                     guard
-                        .next_due
-                        .insert(group_name.to_string(), Instant::now() + Duration::from_secs(saved.interval_secs));
-                } else {
-                    guard.next_due.remove(group_name);
+                        .statuses
+                        .entry(group_name.to_string())
+                        .and_modify(|s| s.enabled = saved.enabled)
+                        .or_insert_with(|| GroupFailoverRuntimeStatus {
+                            group_name: group_name.to_string(),
+                            enabled: saved.enabled,
+                            active_node: None,
+                            last_delay_ms: None,
+                            healthy: None,
+                            last_checked_at: None,
+                            last_switched_at: None,
+                            last_message: None,
+                        });
                 }
-                guard
-                    .statuses
-                    .entry(group_name.to_string())
-                    .and_modify(|s| s.enabled = saved.enabled)
-                    .or_insert_with(|| GroupFailoverRuntimeStatus {
-                        group_name: group_name.to_string(),
-                        enabled: saved.enabled,
-                        active_node: None,
-                        last_delay_ms: None,
-                        healthy: None,
-                        last_checked_at: None,
-                        last_switched_at: None,
-                        last_message: None,
-                    });
-                guard.dirty = true;
             }
-        }
+            saved
+        };
         self.notify.notify_one();
 
         // Immediately ensure the highest-priority available node is active when enabling/saving.
-        if should_enforce_top {
+        if saved.enabled && !saved.priority_nodes.is_empty() {
             let _ = self.check_group_now(group_name, true).await;
         }
 
@@ -146,10 +169,17 @@ impl NodeFailover {
     }
 
     pub async fn check_group_now(&self, group_name: &str, prefer_highest: bool) -> Option<GroupFailoverRuntimeStatus> {
-        let policy = {
+        let group_lock = {
+            let mut guard = self.state.lock();
+            get_group_lock(&mut guard, group_name)
+        };
+        let _group_guard = group_lock.lock().await;
+
+        let (policy, generation) = {
             let guard = self.state.lock();
-            guard.policies.get(group_name).cloned()
-        }?;
+            (guard.policies.get(group_name).cloned(), guard.generation)
+        };
+        let policy = policy?;
 
         if !policy.enabled || policy.priority_nodes.is_empty() {
             return self.get_status(group_name);
@@ -157,8 +187,12 @@ impl NodeFailover {
 
         let default_url = resolve_default_test_url().await;
         let status = evaluate_group(group_name, &policy, &default_url, prefer_highest).await;
-        self.apply_status(group_name, policy.interval_secs, status.clone());
-        Some(status)
+        if apply_status_if_current(&self.state, group_name, generation, policy.interval_secs, &status) {
+            self.notify.notify_one();
+            Some(status)
+        } else {
+            self.get_status(group_name)
+        }
     }
 
     pub fn get_statuses(&self) -> Vec<GroupFailoverRuntimeStatus> {
@@ -170,46 +204,49 @@ impl NodeFailover {
         let guard = self.state.lock();
         guard.statuses.get(group_name).cloned()
     }
+}
 
-    fn apply_status(&self, group_name: &str, interval_secs: u64, status: GroupFailoverRuntimeStatus) {
-        let mut guard = self.state.lock();
-        if let Some(prev) = guard.statuses.get(group_name) {
-            let mut merged = status;
-            if merged.last_switched_at.is_none() {
-                merged.last_switched_at = prev.last_switched_at;
-            }
-            guard.statuses.insert(group_name.to_string(), merged);
-        } else {
-            guard.statuses.insert(group_name.to_string(), status);
-        }
-        if guard
-            .policies
-            .get(group_name)
-            .is_some_and(|p| p.enabled && !p.priority_nodes.is_empty())
-        {
-            guard
-                .next_due
-                .insert(group_name.to_string(), Instant::now() + Duration::from_secs(interval_secs));
-        }
-        guard.dirty = true;
-        drop(guard);
-        self.notify.notify_one();
+fn apply_status_if_current(
+    state: &Arc<Mutex<SchedulerState>>,
+    group_name: &str,
+    expected_generation: u64,
+    interval_secs: u64,
+    status: &GroupFailoverRuntimeStatus,
+) -> bool {
+    let mut guard = state.lock();
+    if guard.generation != expected_generation {
+        return false;
     }
+    let Some(policy) = guard.policies.get(group_name) else {
+        return false;
+    };
+    if !policy.enabled || policy.priority_nodes.is_empty() {
+        return false;
+    }
+
+    let mut merged = status.clone();
+    if merged.last_switched_at.is_none() {
+        merged.last_switched_at = guard.statuses.get(group_name).and_then(|s| s.last_switched_at);
+    }
+    guard.statuses.insert(group_name.to_string(), merged);
+    guard
+        .next_due
+        .insert(group_name.to_string(), Instant::now() + Duration::from_secs(interval_secs));
+    true
 }
 
 async fn run_loop(state: Arc<Mutex<SchedulerState>>, notify: Arc<Notify>) {
     loop {
         let next_task = {
-            let mut guard = state.lock();
-            guard.dirty = false;
+            let guard = state.lock();
             guard
                 .next_due
                 .iter()
                 .min_by_key(|(_, due)| *due)
-                .map(|(name, due)| (name.clone(), *due, guard.policies.get(name).cloned()))
+                .map(|(name, due)| (name.clone(), *due))
         };
 
-        let Some((group_name, due, maybe_policy)) = next_task else {
+        let Some((group_name, due)) = next_task else {
             tokio::select! {
                 _ = notify.notified() => {}
                 _ = sleep(Duration::from_secs(IDLE_WAIT_SECS)) => {}
@@ -225,6 +262,22 @@ async fn run_loop(state: Arc<Mutex<SchedulerState>>, notify: Arc<Notify>) {
             }
         }
 
+        let group_lock = {
+            let mut guard = state.lock();
+            get_group_lock(&mut guard, &group_name)
+        };
+        let _group_guard = group_lock.lock().await;
+
+        let (maybe_policy, generation, still_due) = {
+            let guard = state.lock();
+            let still_due = guard.next_due.get(&group_name).is_some_and(|d| *d <= Instant::now());
+            (guard.policies.get(&group_name).cloned(), guard.generation, still_due)
+        };
+
+        if !still_due {
+            continue;
+        }
+
         let Some(policy) = maybe_policy.filter(|p| p.enabled && !p.priority_nodes.is_empty()) else {
             state.lock().next_due.remove(&group_name);
             continue;
@@ -232,25 +285,7 @@ async fn run_loop(state: Arc<Mutex<SchedulerState>>, notify: Arc<Notify>) {
 
         let default_url = resolve_default_test_url().await;
         let status = evaluate_group(&group_name, &policy, &default_url, false).await;
-
-        {
-            let mut guard = state.lock();
-            let prev_switched = guard.statuses.get(&group_name).and_then(|s| s.last_switched_at);
-            let mut merged = status;
-            if merged.last_switched_at.is_none() {
-                merged.last_switched_at = prev_switched;
-            }
-            guard.statuses.insert(group_name.clone(), merged);
-            if guard
-                .policies
-                .get(&group_name)
-                .is_some_and(|p| p.enabled && !p.priority_nodes.is_empty())
-            {
-                guard
-                    .next_due
-                    .insert(group_name, Instant::now() + Duration::from_secs(policy.interval_secs));
-            }
-        }
+        apply_status_if_current(&state, &group_name, generation, policy.interval_secs, &status);
     }
 }
 
@@ -337,7 +372,14 @@ async fn evaluate_group(
         if let Some(delay) = probe_once(&candidate, test_url, policy.timeout_ms).await {
             let switched = current_node != Some(candidate.as_str());
             if switched {
-                feat::switch_proxy_node(group_name, &candidate).await;
+                if let Err(err) = switch_group_node(group_name, &candidate).await {
+                    logging!(
+                        warn,
+                        Type::Core,
+                        "[NodeFailover] failed to switch [{group_name}] -> [{candidate}]: {err:#}"
+                    );
+                    continue;
+                }
                 logging!(
                     info,
                     Type::Core,
@@ -368,6 +410,20 @@ async fn evaluate_group(
         last_switched_at: None,
         last_message: Some("All prioritized nodes unavailable".to_string()),
     }
+}
+
+async fn switch_group_node(group_name: &str, candidate: &str) -> anyhow::Result<()> {
+    Handle::mihomo().select_node_for_group(group_name, candidate).await?;
+    if let Err(err) = crate::config::profiles::record_selected_node(group_name, candidate).await {
+        logging!(
+            warn,
+            Type::Core,
+            "[NodeFailover] switched [{group_name}] -> [{candidate}] but failed to record selection: {err:#}"
+        );
+    }
+    announce(Refresh::Proxies);
+    let _ = Tray::global().update_menu().await;
+    Ok(())
 }
 
 async fn probe_with_debounce(node: &str, test_url: &str, timeout_ms: u32) -> Option<u32> {

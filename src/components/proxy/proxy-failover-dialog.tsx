@@ -41,6 +41,7 @@ import {
 } from '@/services/cmds'
 import { showNotice } from '@/services/notice-service'
 import type { ProxyGroupView } from '@/types/proxy-view'
+import { isValidUrl } from '@/utils/network'
 
 interface Props {
   open: boolean
@@ -65,6 +66,14 @@ export const ProxyFailoverDialog = ({
 }: Props) => {
   const { t } = useTranslation()
   const [policy, setPolicy] = useState<GroupFailoverPolicy>(DEFAULT_POLICY)
+  const [savedPolicy, setSavedPolicy] =
+    useState<GroupFailoverPolicy>(DEFAULT_POLICY)
+  const [intervalInput, setIntervalInput] = useState(
+    String(DEFAULT_POLICY.intervalSecs),
+  )
+  const [timeoutInput, setTimeoutInput] = useState(
+    String(DEFAULT_POLICY.timeoutMs),
+  )
   const [status, setStatus] = useState<GroupFailoverRuntimeStatus | null>(null)
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
@@ -82,15 +91,26 @@ export const ProxyFailoverDialog = ({
     if (!open || !group) return
     let cancelled = false
 
+    setSearch('')
+    setPolicy(DEFAULT_POLICY)
+    setSavedPolicy(DEFAULT_POLICY)
+    setIntervalInput(String(DEFAULT_POLICY.intervalSecs))
+    setTimeoutInput(String(DEFAULT_POLICY.timeoutMs))
+    setStatus(null)
+
     const load = async () => {
       try {
-        const [savedPolicy, statuses] = await Promise.all([
+        const [loadedPolicy, statuses] = await Promise.all([
           getGroupFailoverPolicy(group.name),
           getFailoverStatuses(),
         ])
         if (cancelled) return
+        const nextPolicy = loadedPolicy ?? DEFAULT_POLICY
         setSearch('')
-        setPolicy(savedPolicy ?? DEFAULT_POLICY)
+        setPolicy(nextPolicy)
+        setSavedPolicy(nextPolicy)
+        setIntervalInput(String(nextPolicy.intervalSecs))
+        setTimeoutInput(String(nextPolicy.timeoutMs))
         setStatus(
           statuses.find((item) => item.groupName === group.name) ?? null,
         )
@@ -146,18 +166,44 @@ export const ProxyFailoverDialog = ({
     })
   }, [])
 
+  const hasUnsavedChanges = useMemo(() => {
+    const trimmedUrl = policy.testUrl?.trim() || null
+    const savedUrl = savedPolicy.testUrl?.trim() || null
+    return (
+      policy.enabled !== savedPolicy.enabled ||
+      trimmedUrl !== savedUrl ||
+      intervalInput !== String(savedPolicy.intervalSecs) ||
+      timeoutInput !== String(savedPolicy.timeoutMs) ||
+      policy.priorityNodes.length !== savedPolicy.priorityNodes.length ||
+      policy.priorityNodes.some(
+        (node, index) => node !== savedPolicy.priorityNodes[index],
+      )
+    )
+  }, [intervalInput, policy, savedPolicy, timeoutInput])
+
   const handleSave = async () => {
     if (!group) return
+    const trimmedUrl = policy.testUrl?.trim() || null
+    if (trimmedUrl && !isValidUrl(trimmedUrl)) {
+      showNotice.warning('proxies.feedback.warnings.invalidTestUrl')
+      return
+    }
+    const parsedInterval = Number.parseInt(intervalInput, 10)
+    const parsedTimeout = Number.parseInt(timeoutInput, 10)
+
     setSaving(true)
     try {
       const saved = await setGroupFailoverPolicy(group.name, {
         ...policy,
-        intervalSecs: Math.max(10, Number(policy.intervalSecs) || 60),
+        intervalSecs: Math.min(
+          86400,
+          Math.max(10, Number.isFinite(parsedInterval) ? parsedInterval : 60),
+        ),
         timeoutMs: Math.min(
           30000,
-          Math.max(500, Number(policy.timeoutMs) || 4000),
+          Math.max(500, Number.isFinite(parsedTimeout) ? parsedTimeout : 4000),
         ),
-        testUrl: policy.testUrl?.trim() || null,
+        testUrl: trimmedUrl,
       })
       onSaved?.(group.name, saved)
       onClose()
@@ -221,7 +267,7 @@ export const ProxyFailoverDialog = ({
           {t('proxies.page.failover.description')}
         </Alert>
 
-        {status && (
+        {(status || policy.enabled) && (
           <Box
             sx={{
               p: 1.25,
@@ -236,16 +282,16 @@ export const ProxyFailoverDialog = ({
           >
             <Box sx={{ minWidth: 0 }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                {status.healthy === true && (
+                {status?.healthy === true && (
                   <CheckCircleRounded fontSize="small" color="success" />
                 )}
-                {status.healthy === false && (
+                {status?.healthy === false && (
                   <ErrorRounded fontSize="small" color="error" />
                 )}
                 <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
-                  {status.activeNode || group.now || '-'}
+                  {status?.activeNode || group.now || '-'}
                 </Typography>
-                {status.lastDelayMs != null && (
+                {status?.lastDelayMs != null && (
                   <Chip
                     size="small"
                     label={`${status.lastDelayMs} ms`}
@@ -254,7 +300,7 @@ export const ProxyFailoverDialog = ({
                   />
                 )}
               </Stack>
-              {status.lastMessage && (
+              {status?.lastMessage && (
                 <Typography
                   variant="caption"
                   color="text.secondary"
@@ -268,7 +314,7 @@ export const ProxyFailoverDialog = ({
               size="small"
               variant="outlined"
               startIcon={<PlayArrowRounded />}
-              disabled={checking || !policy.enabled}
+              disabled={checking || !policy.enabled || hasUnsavedChanges}
               onClick={handleCheckNow}
             >
               {t('proxies.page.failover.checkNow')}
@@ -420,26 +466,16 @@ export const ProxyFailoverDialog = ({
             size="small"
             type="number"
             label={t('proxies.page.failover.intervalSecs')}
-            value={policy.intervalSecs}
-            onChange={(e) =>
-              setPolicy((prev) => ({
-                ...prev,
-                intervalSecs: Number(e.target.value),
-              }))
-            }
+            value={intervalInput}
+            onChange={(e) => setIntervalInput(e.target.value)}
             sx={{ flex: 1 }}
           />
           <TextField
             size="small"
             type="number"
             label={t('proxies.page.failover.timeoutMs')}
-            value={policy.timeoutMs}
-            onChange={(e) =>
-              setPolicy((prev) => ({
-                ...prev,
-                timeoutMs: Number(e.target.value),
-              }))
-            }
+            value={timeoutInput}
+            onChange={(e) => setTimeoutInput(e.target.value)}
             sx={{ flex: 1 }}
           />
         </Stack>
