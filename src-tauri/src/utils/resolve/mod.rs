@@ -86,6 +86,7 @@ async fn resolve_setup() {
         core_init,
         init_tray(),
         init_timer(),
+        init_node_failover(),
         init_hotkey(),
         init_auto_lightweight_boot(),
         init_auto_backup(),
@@ -151,6 +152,10 @@ async fn init_startup_script() {
 
 async fn init_timer() {
     logging_error!(Type::Setup, Timer::global().init().await);
+}
+
+async fn init_node_failover() {
+    crate::core::node_failover::NodeFailover::global().init().await;
 }
 
 async fn init_hotkey() {

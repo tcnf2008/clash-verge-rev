@@ -8,6 +8,7 @@ pub mod logger;
 pub mod manager;
 #[cfg(target_os = "macos")]
 pub mod network_watch;
+pub mod node_failover;
 pub mod notify;
 pub(crate) mod owner_identity;
 pub mod proxy_control;

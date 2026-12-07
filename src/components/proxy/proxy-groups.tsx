@@ -23,6 +23,8 @@ import { useProfiles } from '@/hooks/use-profiles'
 import { useProxySelection } from '@/hooks/use-proxy-selection'
 import { useVerge } from '@/hooks/use-verge'
 import { useProxiesData, useSystemData } from '@/providers/app-data-context'
+import type { GroupFailoverPolicy } from '@/services/bindings'
+import { getProfileFailoverPolicies } from '@/services/cmds'
 import delayManager from '@/services/delay'
 import {
   isInteractableMember,
@@ -37,6 +39,7 @@ import {
   resolveEmptyListReason,
   resolveProxyListState,
 } from './proxy-empty-state-model'
+import { ProxyFailoverDialog } from './proxy-failover-dialog'
 import {
   DEFAULT_HOVER_DELAY,
   ProxyGroupNavigator,
@@ -383,6 +386,34 @@ function NormalProxyGroups(props: { mode: string }) {
   } = useProxyRenderState(mode, false, null)
   const emptyList = useEmptyRenderList()
   const { onDragEnd: onHeaderDragEnd } = useProxyGroupHeaderLayout()
+  const { proxyView } = useProxiesData()
+  const { current: currentProfile } = useProfiles()
+  const [failoverPolicies, setFailoverPolicies] = useState<
+    Record<string, GroupFailoverPolicy>
+  >({})
+  const [failoverGroupName, setFailoverGroupName] = useState<string | null>(
+    null,
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    getProfileFailoverPolicies()
+      .then((policies) => {
+        if (!cancelled) setFailoverPolicies(policies ?? {})
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [currentProfile?.uid])
+
+  const editingFailoverGroup = useMemo(() => {
+    if (!failoverGroupName || !proxyView) return null
+    if (proxyView.global?.name === failoverGroupName) return proxyView.global
+    return (
+      proxyView.groups.find((group) => group.name === failoverGroupName) ?? null
+    )
+  }, [failoverGroupName, proxyView])
   const renderFirstRef = useRef(true)
   // Do not persist intermediate positions produced while restoring virtual scroll.
   const isRestoringRef = useRef(false)
@@ -551,6 +582,8 @@ function NormalProxyGroups(props: { mode: string }) {
       <ProxyRender
         item={item}
         stickyed={stickyed}
+        failoverEnabled={Boolean(failoverPolicies[item.group.name]?.enabled)}
+        onOpenFailover={setFailoverGroupName}
         onLocation={handleLocation}
         onCheckAll={handleCheckAll}
         onHeadState={async (groupName, patch) => {
@@ -565,6 +598,7 @@ function NormalProxyGroups(props: { mode: string }) {
       />
     ),
     [
+      failoverPolicies,
       handleChangeProxy,
       handleCheckAll,
       onHeadState,
@@ -579,13 +613,21 @@ function NormalProxyGroups(props: { mode: string }) {
       <ProxyRender
         key={item.key}
         item={item}
+        failoverEnabled={Boolean(failoverPolicies[item.group.name]?.enabled)}
+        onOpenFailover={setFailoverGroupName}
         onLocation={handleLocation}
         onCheckAll={handleCheckAll}
         onHeadState={onHeadState}
         onChangeProxy={handleChangeProxy}
       />
     ),
-    [handleChangeProxy, handleCheckAll, onHeadState, handleLocation],
+    [
+      failoverPolicies,
+      handleChangeProxy,
+      handleCheckAll,
+      onHeadState,
+      handleLocation,
+    ],
   )
 
   if (!hasRenderableItems(renderList)) return emptyList
@@ -616,6 +658,16 @@ function NormalProxyGroups(props: { mode: string }) {
           hoverDelay={verge?.hover_jump_navigator_delay ?? DEFAULT_HOVER_DELAY}
         />
       )}
+
+      <ProxyFailoverDialog
+        open={Boolean(editingFailoverGroup)}
+        group={editingFailoverGroup}
+        onClose={() => setFailoverGroupName(null)}
+        onSaved={(groupName, policy) => {
+          setFailoverPolicies((prev) => ({ ...prev, [groupName]: policy }))
+          onProxies()
+        }}
+      />
     </div>
   )
 }

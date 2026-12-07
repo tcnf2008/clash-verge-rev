@@ -83,6 +83,26 @@ export const commands = {
     __TAURI_INVOKE<null>('record_selected_node', { groupName, node }),
   forgetSelectedNode: (groupName: string) =>
     __TAURI_INVOKE<null>('forget_selected_node', { groupName }),
+  getGroupFailoverPolicy: (groupName: string) =>
+    __TAURI_INVOKE<GroupFailoverPolicy | null>('get_group_failover_policy', {
+      groupName,
+    }),
+  getProfileFailoverPolicies: () =>
+    __TAURI_INVOKE<{ [key in string]: GroupFailoverPolicy }>(
+      'get_profile_failover_policies',
+    ),
+  setGroupFailoverPolicy: (groupName: string, policy: GroupFailoverPolicy) =>
+    __TAURI_INVOKE<GroupFailoverPolicy>('set_group_failover_policy', {
+      groupName,
+      policy,
+    }),
+  getFailoverStatuses: () =>
+    __TAURI_INVOKE<GroupFailoverRuntimeStatus[]>('get_failover_statuses'),
+  triggerGroupFailoverCheck: (groupName: string) =>
+    __TAURI_INVOKE<GroupFailoverRuntimeStatus | null>(
+      'trigger_group_failover_check',
+      { groupName },
+    ),
   saveDnsConfig: (dnsConfig: YamlMapping) =>
     __TAURI_INVOKE<null>('save_dns_config', { dnsConfig }),
   applyDnsConfig: (apply: boolean) =>
@@ -1039,6 +1059,25 @@ export type VergeEventPayloads = {
 export type WebDavFile = {
   href: string
   last_modified: string
+}
+
+export type GroupFailoverPolicy = {
+  enabled: boolean
+  priorityNodes: string[]
+  intervalSecs: number
+  timeoutMs: number
+  testUrl?: string | null
+}
+
+export type GroupFailoverRuntimeStatus = {
+  groupName: string
+  enabled: boolean
+  activeNode: string | null
+  lastDelayMs: number | null
+  healthy: boolean | null
+  lastCheckedAt: number | null
+  lastSwitchedAt: number | null
+  lastMessage: string | null
 }
 
 export type YamlMapping = { [key in string]: JsonValue }

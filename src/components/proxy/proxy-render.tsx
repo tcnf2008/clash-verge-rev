@@ -33,6 +33,8 @@ interface RenderProps {
   item: IRenderItem
   stickyed?: boolean
   isChainMode?: boolean
+  failoverEnabled?: boolean
+  onOpenFailover?: (groupName: string) => void
   onLocation: (group: IRenderItem['group']) => void
   onCheckAll: (groupName: string) => void
   onHeadState: (groupName: string, patch: Partial<HeadState>) => void
@@ -48,6 +50,8 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
   const {
     item,
     stickyed = false,
+    failoverEnabled,
+    onOpenFailover,
     onLocation,
     onCheckAll,
     onHeadState,
@@ -201,6 +205,8 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
           url={group.testUrl!}
           groupName={group.name}
           headState={headState!}
+          failoverEnabled={failoverEnabled}
+          onOpenFailover={group.type === 'Selector' ? onOpenFailover : undefined}
           onLocation={() => onLocation(group)}
           onCheckDelay={() => onCheckAll(group.name)}
           onHeadState={(p) => onHeadState(group.name, p)}
@@ -250,6 +256,8 @@ export const ProxyRender = memo(function ProxyRender(props: RenderProps) {
         url={group.testUrl!}
         groupName={group.name}
         headState={headState!}
+        failoverEnabled={failoverEnabled}
+        onOpenFailover={group.type === 'Selector' ? onOpenFailover : undefined}
         onLocation={() => onLocation(group)}
         onCheckDelay={() => onCheckAll(group.name)}
         onHeadState={(p) => onHeadState(group.name, p)}

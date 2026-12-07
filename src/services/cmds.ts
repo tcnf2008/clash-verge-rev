@@ -173,6 +173,29 @@ export async function getProxyView(): Promise<ProxyViewV1> {
   return view
 }
 
+export async function getGroupFailoverPolicy(groupName: string) {
+  return commands.getGroupFailoverPolicy(groupName)
+}
+
+export async function getProfileFailoverPolicies() {
+  return commands.getProfileFailoverPolicies()
+}
+
+export async function setGroupFailoverPolicy(
+  groupName: string,
+  policy: import('@/services/bindings').GroupFailoverPolicy,
+) {
+  return commands.setGroupFailoverPolicy(groupName, policy)
+}
+
+export async function getFailoverStatuses() {
+  return commands.getFailoverStatuses()
+}
+
+export async function triggerGroupFailoverCheck(groupName: string) {
+  return commands.triggerGroupFailoverCheck(groupName)
+}
+
 export async function getClashLogs() {
   const regex = /time="(.+?)"\s+level=(.+?)\s+msg="(.+?)"/
   const newRegex = /(.+?)\s+(.+?)\s+(.+)/

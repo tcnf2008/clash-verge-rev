@@ -10,6 +10,7 @@ import {
   WifiTetheringOffRounded,
   SortByAlphaRounded,
   SortRounded,
+  SwapCallsRounded,
 } from '@mui/icons-material'
 import { Box, IconButton, TextField, type SxProps } from '@mui/material'
 import { useEffect, useState } from 'react'
@@ -30,6 +31,8 @@ interface Props {
   url?: string
   groupName: string
   headState: HeadState
+  failoverEnabled?: boolean
+  onOpenFailover?: (groupName: string) => void
   onLocation: () => void
   onCheckDelay: () => void
   onHeadState: (val: Partial<HeadState>) => void
@@ -42,6 +45,8 @@ export const ProxyHead = ({
   url,
   groupName,
   headState,
+  failoverEnabled,
+  onOpenFailover,
   onHeadState,
   onLocation,
   onCheckDelay,
@@ -106,6 +111,17 @@ export const ProxyHead = ({
       >
         <NetworkCheckRounded />
       </IconButton>
+
+      {onOpenFailover && (
+        <IconButton
+          size="small"
+          color={failoverEnabled ? 'primary' : 'inherit'}
+          title={t('proxies.page.tooltips.failover')}
+          onClick={() => onOpenFailover(groupName)}
+        >
+          <SwapCallsRounded />
+        </IconButton>
+      )}
 
       <IconButton
         size="small"
